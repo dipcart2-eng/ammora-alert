@@ -8,6 +8,8 @@ URL = "https://ammora.org/waitlist#swap"
 NTFY_TOPIC = "ammora-price-check"
 LOW_TARGET = 11.50
 HIGH_TARGET = 12.00
+CHECKS_PER_RUN = 2
+GAP_SECONDS = 25
 
 def send_alert(
     title: str,
@@ -49,41 +51,47 @@ def main() -> None:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page()
         try:
-            page.goto(URL, wait_until="domcontentloaded", timeout=60_000)
-            price = None
-            for _ in range(20):
-                price = extract_tamm_price(page)
-                if price is not None:
-                    break
-                time.sleep(1)
+            for i in range(CHECKS_PER_RUN):
+                if i == 0:
+                    page.goto(URL, wait_until="domcontentloaded", timeout=60_000)
+                else:
+                    time.sleep(GAP_SECONDS)
+                    page.reload(wait_until="domcontentloaded", timeout=60_000)
+
+                price = None
+                for _ in range(20):
+                    price = extract_tamm_price(page)
+                    if price is not None:
+                        break
+                    time.sleep(1)
+
+                if price is None:
+                    print("Token price did not load")
+                    continue
+
+                now_time = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
+                print(f"[{now_time}] tAMM: ${price:.5f}")
+                send_alert(
+                    f"tAMM: ${price:.5f}",
+                    f"Updated {now_time} | Targets: ${LOW_TARGET:.2f} - ${HIGH_TARGET:.2f}",
+                    priority="default",
+                    sequence_id="tamm-live-bar",
+                )
+
+                if price >= HIGH_TARGET:
+                    send_alert(
+                        "tAMM High Target Hit",
+                        f"Token price reached ${price:.5f} (>= ${HIGH_TARGET:.5f})",
+                        priority="high",
+                    )
+                elif price <= LOW_TARGET:
+                    send_alert(
+                        "tAMM Low Target Hit",
+                        f"Token price dropped to ${price:.5f} (<= ${LOW_TARGET:.5f})",
+                        priority="high",
+                    )
         finally:
             browser.close()
-
-    if price is None:
-        print("Token price did not load")
-        return
-
-    now_time = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
-    print(f"[{now_time}] tAMM: ${price:.5f}")
-    send_alert(
-        f"tAMM: ${price:.5f}",
-        f"Updated {now_time} | Targets: ${LOW_TARGET:.2f} - ${HIGH_TARGET:.2f}",
-        priority="default",
-        sequence_id="tamm-live-bar",
-    )
-
-    if price >= HIGH_TARGET:
-        send_alert(
-            "tAMM High Target Hit",
-            f"Token price reached ${price:.5f} (>= ${HIGH_TARGET:.5f})",
-            priority="high",
-        )
-    elif price <= LOW_TARGET:
-        send_alert(
-            "tAMM Low Target Hit",
-            f"Token price dropped to ${price:.5f} (<= ${LOW_TARGET:.5f})",
-            priority="high",
-        )
 
 if __name__ == "__main__":
     main()
